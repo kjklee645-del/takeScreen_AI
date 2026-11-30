@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=takeScreen (top bar)
+Comment=takeScreen 상단바 메뉴
+Exec=python3 /path/to/takeScreen/tray.py
+Icon=dev.any.takeScreen
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5
+NoDisplay=true

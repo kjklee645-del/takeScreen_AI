@@ -1,0 +1,6 @@
+__pycache__/
+.build-venv/
+build/
+dist/
+# personal captures; test_scrollshot.py skips its real-screenshot check without them
+test/

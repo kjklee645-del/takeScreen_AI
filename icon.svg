@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3b82f6"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <radialGradient id="dot" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ff8a8a"/>
+      <stop offset="1" stop-color="#ef2b2b"/>
+    </radialGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#bg)"/>
+  <rect x="12" y="12" width="232" height="116" rx="56" fill="#fff" opacity="0.08"/>
+  <!-- selection corners -->
+  <g fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M56 98 V64 a8 8 0 0 1 8 -8 H98"/>
+    <path d="M158 56 H192 a8 8 0 0 1 8 8 V98"/>
+    <path d="M200 158 V192 a8 8 0 0 1 -8 8 H158"/>
+    <path d="M98 200 H64 a8 8 0 0 1 -8 -8 V158"/>
+  </g>
+  <!-- record dot -->
+  <circle cx="128" cy="128" r="38" fill="#fff"/>
+  <circle cx="128" cy="128" r="28" fill="url(#dot)"/>
+</svg>

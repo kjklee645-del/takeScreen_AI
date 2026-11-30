@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=takeScreen
+Comment=스크린샷 / 화면 녹화
+Exec=/path/to/takeScreen/dist/takescreen
+Icon=dev.any.takeScreen
+Terminal=false
+Categories=Utility;
+StartupWMClass=dev.any.takeScreen
