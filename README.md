@@ -134,3 +134,7 @@ python3 test_takescreen.py && python3 test_ai.py && python3 test_scrollshot.py
 - GTK 렌더러는 기본으로 `gl`을 씁니다. 일부 NVIDIA 환경에서 기본 렌더러(ngl)가 큰 이미지를 검게 그리기 때문입니다. 바꾸려면 `GSK_RENDERER=ngl python3 takescreen.py`처럼 실행하세요.
 - 녹화 중에 창 크기가 바뀌면 녹화가 멈춥니다. 그때까지 녹화된 부분은 미리보기로 뜹니다.
 - 스크린샷을 [복사]한 경우, 붙여넣기는 takeScreen이 켜져 있는 동안만 됩니다(Wayland 클립보드 동작 방식).
+
+## 라이선스
+
+[MIT](LICENSE)
