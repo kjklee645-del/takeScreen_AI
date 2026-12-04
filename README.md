@@ -12,7 +12,7 @@ GNOME Wayland용 스크린샷 · 화면 녹화 도구입니다.
   - [저장]을 눌러야 저장되고, [버리기]나 창 닫기는 버립니다.
   - 스크린샷은 [복사]로 클립보드에 넣을 수 있습니다.
 - **모자이크**: 스크린샷 미리보기에서 드래그한 부분을 모자이크합니다. [되돌리기]로 하나씩 취소할 수 있고, 저장·복사·AI 질문에는 모자이크된 이미지가 쓰입니다.
-- **AI에게 묻기**: 스크린샷을 로컬 [ollama](https://ollama.com) 비전 모델에 보내 질문합니다. 설명 / 번역 / 에러 원인 버튼이 있고, 화면은 내 컴퓨터 밖으로 나가지 않습니다.
+- **AI에게 묻기**: 스크린샷을 로컬 [ollama](https://ollama.com) 비전 모델에 보내 질문합니다. 설명 / 번역 / 에러 원인 버튼이 있고, 화면은 내 컴퓨터 밖으로 나가지 않습니다. 쓸 모델은 창에서 고를 수 있습니다.
 - **스크롤 캡처**: 영역을 고른 뒤 그 안의 내용을 스크롤하면, 프레임을 이어 붙여 긴 PNG 한 장을 만듭니다.
 - **GIF로 저장**: 녹화를 GIF로 내보냅니다(10fps, 가로 최대 800px, 앞 30초까지).
 - **리플레이**: 켜 두면 화면을 계속 녹화하면서 최근 30~35초만 남깁니다. 방금 지나간 장면을 저장할 때 씁니다.
@@ -31,6 +31,7 @@ sudo apt install gstreamer1.0-plugins-ugly   # 녹화(MP4, x264 인코더)
 sudo apt install gstreamer1.0-libav          # 녹화 미리보기·GIF 변환(H.264 디코더)
 sudo apt install python3-pil                 # GIF로 저장
 sudo apt install gir1.2-ayatanaappindicator3-0.1   # 상단바 아이콘
+sudo apt install ibus-gtk4                   # X11 세션에서 한글 입력(GTK 4는 XIM을 지원하지 않음)
 ```
 
 AI에게 묻기를 쓰려면 ollama가 실행 중이고 비전 모델이 받아져 있어야 합니다.
@@ -39,7 +40,7 @@ AI에게 묻기를 쓰려면 ollama가 실행 중이고 비전 모델이 받아�
 ollama pull gemma4:12b
 ```
 
-모델 이름과 주소는 `ai.py` 맨 위의 `URL`, `MODEL`에서 바꿀 수 있습니다.
+AI 창 오른쪽 위의 모델 목록에서 비전 모델을 바꿀 수 있습니다. 설치된 ollama 모델 중 이미지를 이해하는 대화 모델만 보이고, 고른 모델은 기억합니다. 기본값과 서버 주소는 `ai.py` 맨 위의 `DEFAULT_MODEL`, `BASE`에 있습니다.
 
 ## 실행
 
@@ -130,7 +131,7 @@ python3 test_takescreen.py && python3 test_ai.py && python3 test_scrollshot.py
 
 ## 알아둘 점
 
-- 설정은 `~/.config/takeScreen/`에 저장됩니다. `folder`는 저장 위치, `token`은 기억한 화면입니다. 화면 공유 창을 다시 띄우려면 `token`을 지우세요.
+- 설정은 `~/.config/takeScreen/`에 저장됩니다. `folder`는 저장 위치, `token`은 기억한 화면, `model`은 고른 AI 모델입니다. 화면 공유 창을 다시 띄우려면 `token`을 지우세요.
 - GTK 렌더러는 기본으로 `gl`을 씁니다. 일부 NVIDIA 환경에서 기본 렌더러(ngl)가 큰 이미지를 검게 그리기 때문입니다. 바꾸려면 `GSK_RENDERER=ngl python3 takescreen.py`처럼 실행하세요.
 - 녹화 중에 창 크기가 바뀌면 녹화가 멈춥니다. 그때까지 녹화된 부분은 미리보기로 뜹니다.
 - 스크린샷을 [복사]한 경우, 붙여넣기는 takeScreen이 켜져 있는 동안만 됩니다(Wayland 클립보드 동작 방식).
