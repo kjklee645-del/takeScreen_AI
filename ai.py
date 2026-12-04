@@ -41,8 +41,15 @@ def user_message(question, png=None):
     return m
 
 
-def request_body(messages, model=DEFAULT_MODEL):
-    return json.dumps({'model': model, 'stream': True, 'messages': messages}).encode()
+def request_body(messages, model=DEFAULT_MODEL, think=False):
+    # think off by default: thinking models otherwise write ~700 hidden tokens first (first word 10 s -> 1 s on gemma4:12b)
+    return json.dumps({'model': model, 'stream': True, 'think': think, 'messages': messages}).encode()
+
+
+def preload(model):
+    """Blocking: loads the model into memory (a chat with no messages), so the first question skips the load."""
+    req = urllib.request.Request(URL, json.dumps({'model': model, 'stream': False}).encode())
+    urllib.request.urlopen(req, timeout=300).close()
 
 
 def chunk_text(line):
@@ -53,11 +60,14 @@ def chunk_text(line):
     return d.get('message', {}).get('content', '')
 
 
-def ask(messages, on_text, model=DEFAULT_MODEL):
-    """Blocking: call from a thread. on_text(piece) per streamed chunk."""
-    req = urllib.request.Request(URL, request_body(messages, model), {'Content-Type': 'application/json'})
+def ask(messages, on_text, model=DEFAULT_MODEL, stop=lambda: False, think=False):
+    """Blocking: call from a thread. on_text(piece) per streamed chunk. Returns early once stop() is true:
+    closing the connection makes ollama stop generating."""
+    req = urllib.request.Request(URL, request_body(messages, model, think), {'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=300) as r:  # first token can be slow while the model loads
         for line in r:
+            if stop():
+                return
             if line.strip():
                 on_text(chunk_text(line))
 
@@ -82,12 +92,13 @@ class AskWindow(Gtk.Window):
                          default_width=560, default_height=480)
         with open(path, 'rb') as f:  # read now: Preview deletes the temp file when it closes
             self.png = f.read()
-        self.messages, self.answer = [], ''
+        self.messages, self.answer, self.busy, self.stop = [], '', False, False
+        self.connect('close-request', lambda w: setattr(self, 'stop', True))  # don't keep the GPU busy for nobody
         self.entry = Gtk.Entry(text=PRESETS['설명'], hexpand=True)
         self.entry.connect('activate', self.send)
         self.send_btn = Gtk.Button(label='묻기')
         self.send_btn.add_css_class('suggested-action')
-        self.send_btn.connect('clicked', self.send)
+        self.send_btn.connect('clicked', lambda b: self.stop_answer() if self.busy else self.send())
         presets = Gtk.Box(spacing=6)
         for name, q in PRESETS.items():
             b = Gtk.Button(label=name)
@@ -98,6 +109,8 @@ class AskWindow(Gtk.Window):
         self.picker = Gtk.DropDown(model=self.models, hexpand=True, halign=Gtk.Align.END,
                                    tooltip_text='비전 모델 고르기')
         self.picker.connect('notify::selected', self.pick)
+        self.think = Gtk.CheckButton(label='깊게 생각', tooltip_text='더 따져 보고 답합니다. 느려집니다(첫 글자까지 10초 안팎)')
+        presets.append(self.think)
         presets.append(self.picker)
         threading.Thread(target=self.load_models, daemon=True).start()
         row = Gtk.Box(spacing=6)
@@ -115,20 +128,21 @@ class AskWindow(Gtk.Window):
         self.present()
 
     def send(self, *_):
-        if not self.send_btn.get_sensitive():  # one question at a time
+        if self.busy:  # one question at a time; Enter or a preset must not stop the running answer
             return
         question = self.entry.get_text().strip() or PRESETS['설명']
         self.entry.set_text('')
-        self.send_btn.set_sensitive(False)
-        self.send_btn.set_label('생각 중…')
+        self.busy, self.stop = True, False
+        self.send_btn.set_label('■ 중지')
         self.messages.append(user_message(question, None if self.messages else self.png))
         self.answer = ''
         self.append(f'{"" if len(self.messages) == 1 else chr(10) * 2}나: {question}\n\nAI: ')
-        threading.Thread(target=self.run, args=(list(self.messages), self.model), daemon=True).start()
+        threading.Thread(target=self.run, args=(list(self.messages), self.model, self.think.get_active()),
+                         daemon=True).start()
 
-    def run(self, messages, model):
+    def run(self, messages, model, think):
         try:
-            ask(messages, lambda t: GLib.idle_add(self.append, t, True), model)
+            ask(messages, lambda t: GLib.idle_add(self.append, t, True), model, lambda: self.stop, think)
             GLib.idle_add(self.finish, None)  # idle callbacks run in order: after every append
         except Exception as e:
             GLib.idle_add(self.finish, error_text(e))
@@ -139,8 +153,25 @@ class AskWindow(Gtk.Window):
         except Exception:
             return  # ollama down: keep the saved model; asking shows the connection error
         GLib.idle_add(self.fill_models, names)
+        GLib.idle_add(self.warm_up)  # after fill_models: it may switch to an installed model
+
+    def warm_up(self):
+        threading.Thread(target=lambda m=self.model: self.quietly(preload, m), daemon=True).start()
+
+    @staticmethod
+    def quietly(fn, *args):
+        try:
+            fn(*args)
+        except Exception:
+            pass  # only a head start: a real question reports the error
+
+    def stop_answer(self):
+        self.stop = True
+        self.send_btn.set_sensitive(False)  # until the stream notices and finish() runs
 
     def fill_models(self, names):
+        if self.model not in names and names and not read_config('model'):
+            self.model = names[0]  # default model not installed: use one that is, until the user picks
         if self.model not in names:
             names = [self.model] + names  # keep showing the saved one even if it was removed
         self.models.splice(0, self.models.get_n_items(), names)
@@ -151,6 +182,7 @@ class AskWindow(Gtk.Window):
         if item and item.get_string() != self.model:
             self.model = item.get_string()
             write_config('model', self.model)
+            self.warm_up()
 
     def append(self, text, answer=False):
         if answer:
@@ -163,7 +195,10 @@ class AskWindow(Gtk.Window):
         if error:  # forget the failed question, so the next one isn't sent after it
             self.messages.pop()
             self.append(f'\n[{error}]')
-        else:
+        else:  # a stopped answer stays in the history as far as it got
             self.messages.append({'role': 'assistant', 'content': self.answer})
+            if self.stop:
+                self.append(' [중지됨]')
+        self.busy = False
         self.send_btn.set_label('묻기')
         self.send_btn.set_sensitive(True)

@@ -382,7 +382,7 @@ class App(Gtk.Application):
     def busy(self):
         """A capture is waiting for the picker or a region: starting another would close its portal session."""
         if self.portal.session and not (self.rec or self.scroll):
-            self.say('다른 캡처가 진행 중입니다. 끝내거나 Esc로 취소하세요')
+            self.say('다른 캡처가 진행 중입니다. 끝날 때까지 기다리거나, 선택 화면이면 Esc로 취소하세요')
             return True
         return False
 
@@ -525,11 +525,19 @@ class App(Gtk.Application):
         self.reset_buttons()
         p.get_bus().remove_signal_watch()
         p.send_event(Gst.Event.new_eos())  # mp4mux finishes the file on EOS
-        try:
-            wait_eos(p, 60)  # the encoder may still be working through a backlog
-        finally:  # fragmented mp4: even an unfinished file plays, so always show it
-            self.portal.close()
-            self.preview(self.rec_path, GLib.UserDirectory.DIRECTORY_VIDEOS)
+        self.say('녹화 마무리 중…')
+        path, end = self.rec_path, time.monotonic() + 60  # the encoder may still be working through a backlog
+
+        def check():  # polled, not waited for: the window stays responsive meanwhile
+            msg = p.get_bus().pop_filtered(Gst.MessageType.EOS | Gst.MessageType.ERROR)
+            if msg is None and time.monotonic() < end:
+                return True
+            p.set_state(Gst.State.NULL)
+            self.portal.close()  # open until now, so busy() holds off new captures and closing the window
+            self.say('녹화 끝' if msg and msg.type == Gst.MessageType.EOS else '녹화 마무리 실패: 지금까지 녹화분을 띄웠습니다')
+            self.preview(path, GLib.UserDirectory.DIRECTORY_VIDEOS)  # fragmented mp4: even an unfinished file plays
+            return False
+        GLib.timeout_add(100, check)
 
     def fail_record(self, message):
         p, self.rec = self.rec, None
@@ -563,13 +571,15 @@ class App(Gtk.Application):
         s, self.scroll = self.scroll, None
         self.reset_buttons()
         path = self.temp_path('png')
-        try:
-            misses = s.stop(path)
-        finally:
-            self.portal.close()
+        s.stop(path, lambda misses, err: self.safely(self.scroll_saved, path, misses, err))
+        self.say('긴 이미지 저장 중…')
+
+    def scroll_saved(self, path, misses, err):
+        self.portal.close()  # open until now, so busy() holds off new captures and closing the window
+        if err:
+            raise RuntimeError(f'저장 실패: {err}')
         self.preview(path, GLib.UserDirectory.DIRECTORY_PICTURES)
-        if misses:
-            self.say(f'겹침을 못 찾은 프레임 {misses}개는 건너뜀 (더 천천히 스크롤하세요)')
+        self.say(f'겹침을 못 찾은 프레임 {misses}개는 건너뜀 (더 천천히 스크롤하세요)' if misses else '스크롤 캡처 끝')
 
     # replay errors are handled here, not by safely(): its portal.close() would end a normal recording
     def toggle_replay(self):

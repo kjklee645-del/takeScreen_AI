@@ -75,7 +75,10 @@ for y in list(range(0, H - FH, 37)) + [H - FH] * 2:  # last one twice: no moveme
     while GLib.get_monotonic_time() < end:
         ctx.iteration(False)
 out = os.path.join(tempfile.mkdtemp(), 'long.png')
-assert s.stop(out) == 0
+result, loop = [], GLib.MainLoop()
+s.stop(out, lambda misses, err: result.append((misses, err)) or loop.quit())
+loop.run()
+assert result == [(0, None)], result
 got = GdkPixbuf.Pixbuf.new_from_file(out)
 gw, gn, gd = got.get_width(), got.get_rowstride(), got.get_pixels()
 assert (gw, got.get_height()) == (W // 4 - 4, H - 20)
