@@ -78,7 +78,9 @@ def main():
 
 if __name__ == '__main__':
     if len(sys.argv) > 1:  # keyboard shortcuts: tray.py shot 0 | record 0 | stop | replay | replay_save
-        act(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else None)
+        name = sys.argv[1]
+        mode = int(sys.argv[2]) if len(sys.argv) > 2 else 0 if name in ('shot', 'record') else None  # 0 = 전체 화면
+        act(name, mode)
         bus.flush_sync(None)  # the async call must leave before we exit
     else:
         main()

@@ -58,4 +58,22 @@ from replay import keep_newest
 parts = list('abcdefghi')
 assert keep_newest(parts, 7) == ['a', 'b'] and parts == list('cdefghi')
 assert keep_newest(parts, 7) == [] and len(parts) == 7
+if Gst.ElementFactory.find('x264enc'):  # replay: three 2 s parts joined without re-encoding -> one 6 s mp4
+    from replay import concat
+    from takescreen import wait_eos
+    parts = []
+    for i, pattern in enumerate(('smpte', 'ball', 'snow')):
+        parts.append(os.path.join(d, f'part{i}.mp4'))
+        p = Gst.parse_launch(f'videotestsrc num-buffers=60 pattern={pattern} ! video/x-raw,width=320,height=240,framerate=30/1 ! '
+                             f'videoconvert ! video/x-raw,format=I420 ! x264enc ! mp4mux ! filesink location={parts[-1]}')
+        p.set_state(Gst.State.PLAYING)
+        wait_eos(p, 10)
+    joined = os.path.join(d, 'replay.mp4')
+    wait_eos(concat(parts, joined), 10)
+    p = Gst.parse_launch(f'filesrc location={joined} ! qtdemux ! fakesink')
+    p.set_state(Gst.State.PAUSED)
+    p.get_state(5 * Gst.SECOND)
+    ok, dur = p.query_duration(Gst.Format.TIME)
+    p.set_state(Gst.State.NULL)
+    assert ok and abs(dur / Gst.SECOND - 6) < 0.2, dur / Gst.SECOND
 print('ok')

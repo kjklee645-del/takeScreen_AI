@@ -1,4 +1,5 @@
 """Scroll capture (long screenshot): sample a region of the stream while the user scrolls down, stitch vertically."""
+import threading
 from collections import Counter
 
 import gi
@@ -69,8 +70,9 @@ class Sampler:
             self.st.add([data[i:i + n] for i in range(0, n * h, n)])
         return True
 
-    def stop(self, path):
-        """Saves the stitched PNG to path; returns how many frames were skipped for lack of overlap."""
+    def stop(self, path, done):
+        """Stops sampling, then writes the stitched PNG in a thread (a long page takes seconds to compress).
+        done(misses, error) runs on the main loop; misses = frames skipped for lack of overlap."""
         GLib.source_remove(self.timer)
         self.tick()
         err = self.p.get_bus().pop_filtered(Gst.MessageType.ERROR)
@@ -78,6 +80,14 @@ class Sampler:
         rows = self.st.rows
         if not rows:
             raise RuntimeError(err.parse_error()[0].message if err else '캡처된 화면 없음')
-        GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(b''.join(rows)), GdkPixbuf.Colorspace.RGB, True, 8,
-                                        self.w, len(rows), self.w * 4).savev(path, 'png', [], [])
-        return self.st.misses
+        pix = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(b''.join(rows)), GdkPixbuf.Colorspace.RGB, True, 8,
+                                              self.w, len(rows), self.w * 4)
+        self.st.rows = rows = None  # the joined copy is all we need: halves peak memory on long pages
+
+        def work():
+            try:
+                pix.savev(path, 'png', [], [])
+                GLib.idle_add(done, self.st.misses, None)
+            except GLib.Error as e:
+                GLib.idle_add(done, self.st.misses, e.message)
+        threading.Thread(target=work, daemon=True).start()
