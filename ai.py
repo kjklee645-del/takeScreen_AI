@@ -1,7 +1,6 @@
 """AI에게 묻기: sends a screenshot to the local ollama server (vision model) and streams the answer."""
 import base64
 import json
-import os
 import threading
 import urllib.error
 import urllib.request
@@ -10,25 +9,12 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import GLib, Gtk  # noqa: E402
 
+from config import read_config, write_config  # noqa: E402
+
 BASE = 'http://localhost:11434'
 URL, DEFAULT_MODEL = BASE + '/api/chat', 'gemma4:12b'
-MODEL_FILE = os.path.join(GLib.get_user_config_dir(), 'takeScreen', 'model')  # same folder as takescreen.py's config
 PRESETS = {'설명': '이 화면을 설명해줘', '번역': '화면의 글자를 한국어로 번역해줘',
            '에러 원인': '화면에 보이는 에러의 원인과 해결 방법을 알려줘'}
-
-
-def saved_model():
-    try:
-        with open(MODEL_FILE) as f:
-            return f.read().strip() or DEFAULT_MODEL
-    except OSError:
-        return DEFAULT_MODEL
-
-
-def save_model(name):
-    os.makedirs(os.path.dirname(MODEL_FILE), exist_ok=True)
-    with open(MODEL_FILE, 'w') as f:
-        f.write(name)
 
 
 def get_json(path, body=None):
@@ -47,9 +33,16 @@ def vision_models():
     return [n for n in names if is_chat_vision(get_json('/api/show', {'model': n}).get('capabilities', []))]
 
 
-def request_body(question, png, model=DEFAULT_MODEL):
-    return json.dumps({'model': model, 'stream': True, 'messages': [
-        {'role': 'user', 'content': question, 'images': [base64.b64encode(png).decode()]}]}).encode()
+def user_message(question, png=None):
+    """png only on the first question: the model keeps seeing it through the history."""
+    m = {'role': 'user', 'content': question}
+    if png is not None:
+        m['images'] = [base64.b64encode(png).decode()]
+    return m
+
+
+def request_body(messages, model=DEFAULT_MODEL):
+    return json.dumps({'model': model, 'stream': True, 'messages': messages}).encode()
 
 
 def chunk_text(line):
@@ -60,9 +53,9 @@ def chunk_text(line):
     return d.get('message', {}).get('content', '')
 
 
-def ask(question, png, on_text, model=DEFAULT_MODEL):
+def ask(messages, on_text, model=DEFAULT_MODEL):
     """Blocking: call from a thread. on_text(piece) per streamed chunk."""
-    req = urllib.request.Request(URL, request_body(question, png, model), {'Content-Type': 'application/json'})
+    req = urllib.request.Request(URL, request_body(messages, model), {'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=300) as r:  # first token can be slow while the model loads
         for line in r:
             if line.strip():
@@ -81,10 +74,15 @@ def error_text(e):
 
 
 class AskWindow(Gtk.Window):
+    """A conversation about one screenshot: each question is sent with the earlier questions and answers."""
+
     def __init__(self, parent, path):
-        super().__init__(title='AI에게 묻기', transient_for=parent, default_width=560, default_height=480)
+        # application: keeps takeScreen running while this window is open
+        super().__init__(title='AI에게 묻기', transient_for=parent, application=parent and parent.get_application(),
+                         default_width=560, default_height=480)
         with open(path, 'rb') as f:  # read now: Preview deletes the temp file when it closes
             self.png = f.read()
+        self.messages, self.answer = [], ''
         self.entry = Gtk.Entry(text=PRESETS['설명'], hexpand=True)
         self.entry.connect('activate', self.send)
         self.send_btn = Gtk.Button(label='묻기')
@@ -95,7 +93,7 @@ class AskWindow(Gtk.Window):
             b = Gtk.Button(label=name)
             b.connect('clicked', lambda b, q=q: (self.entry.set_text(q), self.send()))
             presets.append(b)
-        self.model = saved_model()
+        self.model = read_config('model') or DEFAULT_MODEL
         self.models = Gtk.StringList.new([self.model])
         self.picker = Gtk.DropDown(model=self.models, hexpand=True, halign=Gtk.Align.END,
                                    tooltip_text='비전 모델 고르기')
@@ -106,6 +104,8 @@ class AskWindow(Gtk.Window):
         row.append(self.entry)
         row.append(self.send_btn)
         self.view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR, cursor_visible=False)
+        buf = self.view.get_buffer()
+        self.end = buf.create_mark(None, buf.get_end_iter(), False)  # right gravity: stays at the end for scrolling
         scroll = Gtk.ScrolledWindow(child=self.view, vexpand=True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=10,
                       margin_start=10, margin_end=10)
@@ -117,18 +117,21 @@ class AskWindow(Gtk.Window):
     def send(self, *_):
         if not self.send_btn.get_sensitive():  # one question at a time
             return
+        question = self.entry.get_text().strip() or PRESETS['설명']
+        self.entry.set_text('')
         self.send_btn.set_sensitive(False)
-        self.view.get_buffer().set_text('생각 중…')
-        self.first = True
-        threading.Thread(target=self.run, args=(self.entry.get_text().strip() or PRESETS['설명'],),
-                         daemon=True).start()
+        self.send_btn.set_label('생각 중…')
+        self.messages.append(user_message(question, None if self.messages else self.png))
+        self.answer = ''
+        self.append(f'{"" if len(self.messages) == 1 else chr(10) * 2}나: {question}\n\nAI: ')
+        threading.Thread(target=self.run, args=(list(self.messages), self.model), daemon=True).start()
 
-    def run(self, question):
+    def run(self, messages, model):
         try:
-            ask(question, self.png, lambda t: GLib.idle_add(self.append, t), self.model)
+            ask(messages, lambda t: GLib.idle_add(self.append, t, True), model)
+            GLib.idle_add(self.finish, None)  # idle callbacks run in order: after every append
         except Exception as e:
-            GLib.idle_add(self.show_error, error_text(e))
-        GLib.idle_add(self.send_btn.set_sensitive, True)
+            GLib.idle_add(self.finish, error_text(e))
 
     def load_models(self):
         try:
@@ -147,14 +150,20 @@ class AskWindow(Gtk.Window):
         item = self.picker.get_selected_item()
         if item and item.get_string() != self.model:
             self.model = item.get_string()
-            save_model(self.model)
+            write_config('model', self.model)
 
-    def append(self, text):
+    def append(self, text, answer=False):
+        if answer:
+            self.answer += text
         buf = self.view.get_buffer()
-        if self.first:  # replace the "생각 중…" placeholder
-            buf.set_text('')
-            self.first = False
         buf.insert(buf.get_end_iter(), text)
+        self.view.scroll_to_mark(self.end, 0, False, 0, 0)
 
-    def show_error(self, text):
-        self.view.get_buffer().set_text(text)
+    def finish(self, error):
+        if error:  # forget the failed question, so the next one isn't sent after it
+            self.messages.pop()
+            self.append(f'\n[{error}]')
+        else:
+            self.messages.append({'role': 'assistant', 'content': self.answer})
+        self.send_btn.set_label('묻기')
+        self.send_btn.set_sensitive(True)

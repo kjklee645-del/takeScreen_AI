@@ -22,6 +22,7 @@ import gifsave
 import mosaic
 import replay
 import scrollshot
+from config import read_config, write_config
 
 Gst.init(None)
 V = GLib.Variant
@@ -176,23 +177,6 @@ def recorder(fd, node, path, rect):
     return p
 
 
-CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), 'takeScreen')
-
-
-def read_config(name):
-    try:
-        with open(os.path.join(CONFIG_DIR, name)) as f:
-            return f.read().strip() or None
-    except OSError:
-        return None
-
-
-def write_config(name, value):
-    os.makedirs(CONFIG_DIR, exist_ok=True)
-    with open(os.path.join(CONFIG_DIR, name), 'w') as f:
-        f.write(value)
-
-
 def saved_folder():
     d = read_config('folder')
     return d if d and os.path.isdir(d) else None
@@ -221,16 +205,13 @@ def wait(sec):
         time.sleep(0.01)
 
 
-def temp_path(ext):
-    """Captures land here first; they reach the save folder only when the user presses [저장]."""
-    return unique(os.path.join(tempfile.gettempdir(), time.strftime(f'takeScreen_%Y%m%d_%H%M%S.{ext}')))
-
-
 class Preview(Gtk.Window):
     """Shows a capture (png or mp4) with [저장] / [버리기]. Closing the window discards it."""
 
     def __init__(self, parent, path, folder, on_saved):
-        super().__init__(title='미리보기', transient_for=parent, default_width=960, default_height=640)
+        # application: keeps takeScreen running while a preview is open, even if the main window is closed
+        super().__init__(title='미리보기', transient_for=parent, application=parent.get_application(),
+                         default_width=960, default_height=640)
         self.path, self.folder, self.on_saved = path, folder, on_saved
         if path.endswith('.mp4'):
             view = Gtk.Video.new_for_filename(path)
@@ -298,7 +279,7 @@ class RegionPicker(Gtk.Window):
     def __init__(self, image_path, on_done):
         super().__init__(title='영역 선택 (드래그, Esc 취소)')
         self.pix = GdkPixbuf.Pixbuf.new_from_file(image_path)
-        self.on_done, self.rect = on_done, None
+        self.on_done, self.rect, self.chosen = on_done, None, None
         self.area = Gtk.DrawingArea()
         self.area.set_draw_func(self.draw)
         self.area.set_cursor_from_name('crosshair')
@@ -310,6 +291,7 @@ class RegionPicker(Gtk.Window):
         keys = Gtk.EventControllerKey()
         keys.connect('key-pressed', lambda c, k, *a: k == Gdk.KEY_Escape and self.done(None))
         self.add_controller(keys)
+        self.connect('close-request', lambda w: self.on_done(self.chosen))  # Esc, drag or the window closed otherwise
         self.set_child(self.area)
         self.fullscreen()
         self.present()
@@ -346,8 +328,8 @@ class RegionPicker(Gtk.Window):
         self.done((x * s, y * s, w * s, h * s))
 
     def done(self, rect):
+        self.chosen = rect
         self.close()
-        self.on_done(rect)
         return True
 
 
@@ -356,6 +338,18 @@ class App(Gtk.Application):
         super().__init__(application_id='dev.any.takeScreen')
         self.portal, self.rec, self.rec_path, self.scroll = Portal(), None, None, None
         self.replay, self.replay_portal = None, Portal()  # own session: shots and recordings keep working during replay
+        # captures wait here until [저장]; private (0700) because they may show things the user mosaics out later
+        self.tmp = tempfile.mkdtemp(prefix='takescreen_')
+        self.frame = os.path.join(self.tmp, 'frame.png')  # one still frame: picks a region or finds the window
+
+    def temp_path(self, ext):
+        return unique(os.path.join(self.tmp, time.strftime(f'takeScreen_%Y%m%d_%H%M%S.{ext}')))
+
+    def do_shutdown(self):
+        if self.replay:
+            self.stop_replay('')
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        Gtk.Application.do_shutdown(self)
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -378,22 +372,35 @@ class App(Gtk.Application):
             return self.rec and self.safely(self.stop_record)
         if self.rec:  # record acts as a toggle, so one shortcut both starts and stops
             return self.safely(self.stop_record) if name == 'record' else self.say('녹화 중입니다. 먼저 정지하세요')
+        if self.busy():
+            return
         if name == 'scroll':
             return self.safely(self.toggle_scroll)
         self.mode.set_selected(param.unpack())
         self.safely(self.shot if name == 'shot' else self.toggle_record)
 
+    def busy(self):
+        """A capture is waiting for the picker or a region: starting another would close its portal session."""
+        if self.portal.session and not (self.rec or self.scroll):
+            self.say('다른 캡처가 진행 중입니다. 끝내거나 Esc로 취소하세요')
+            return True
+        return False
+
+    def start(self, fn):
+        self.busy() or self.safely(fn)
+
     def do_activate(self):
         if hasattr(self, 'win'):  # launched again while running: just show the window
             return self.win.present()
         self.win = Gtk.ApplicationWindow(application=self, title='takeScreen', resizable=False)
+        self.win.connect('close-request', self.on_close)
         self.mode = Gtk.DropDown.new_from_strings(MODES)
         self.shot_btn = Gtk.Button(label='스크린샷')
         self.rec_btn = Gtk.Button(label='녹화')
-        self.shot_btn.connect('clicked', lambda b: self.safely(self.shot))
-        self.rec_btn.connect('clicked', lambda b: self.safely(self.toggle_record))
+        self.shot_btn.connect('clicked', lambda b: self.start(self.shot))
+        self.rec_btn.connect('clicked', lambda b: self.safely(self.stop_record) if self.rec else self.start(self.toggle_record))
         self.scroll_btn = Gtk.Button(label='스크롤 캡처')
-        self.scroll_btn.connect('clicked', lambda b: self.safely(self.toggle_scroll))
+        self.scroll_btn.connect('clicked', lambda b: self.safely(self.stop_scroll) if self.scroll else self.start(self.toggle_scroll))
         self.dir_btn = Gtk.Button(label='저장 위치…')
         self.dir_btn.connect('clicked', self.choose_folder)
         self.status = Gtk.Label(label=f'저장 위치: {saved_folder() or "사진 / 비디오 폴더"}', wrap=True, selectable=True, xalign=0)
@@ -406,6 +413,17 @@ class App(Gtk.Application):
         box.append(self.status)
         self.win.set_child(box)
         self.win.present()
+
+    def on_close(self, _):
+        if self.rec or self.scroll:  # finish it into a preview instead of losing it with the app
+            self.safely(self.stop_record if self.rec else self.stop_scroll)
+            return True
+        if self.busy():  # picker or region selection still open: its callback needs this window
+            return True
+        if self.replay:  # nobody could save it once the window is gone
+            self.stop_replay('리플레이 꺼짐')
+        del self.win  # open previews keep the app alive; a tray action builds a new window
+        return False
 
     def choose_folder(self, _):
         dialog = Gtk.FileDialog(title='저장 위치')
@@ -447,9 +465,8 @@ class App(Gtk.Application):
         return fd, node
 
     def pick_region(self, then):
-        frame = os.path.join(tempfile.gettempdir(), 'takescreen_frame.png')
-        self.open_and_grab(frame)
-        RegionPicker(frame, lambda rect: self.safely(then, frame, rect) if rect else self.safely(self.cancel))
+        self.open_and_grab(self.frame)
+        RegionPicker(self.frame, lambda rect: self.safely(then, self.frame, rect) if rect else self.safely(self.cancel))
 
     def cancel(self):
         raise Cancelled()
@@ -458,7 +475,7 @@ class App(Gtk.Application):
         Preview(self.win, path, folder, self.say)
 
     def shot(self):
-        path = temp_path('png')
+        path = self.temp_path('png')
         if self.mode.get_selected() == REGION_MODE:
             return self.pick_region(self.save_region)
         self.open_and_grab(path)
@@ -474,7 +491,7 @@ class App(Gtk.Application):
         pix = GdkPixbuf.Pixbuf.new_from_file(frame)
         w, h = pix.get_width(), pix.get_height()
         l, t, r, b = crop_margins(w, h, rect)
-        path = temp_path('png')
+        path = self.temp_path('png')
         pix.new_subpixbuf(l, t, w - l - r, h - t - b).savev(path, 'png', [], [])
         self.preview(path, GLib.UserDirectory.DIRECTORY_PICTURES)
 
@@ -486,14 +503,13 @@ class App(Gtk.Application):
         if self.mode.get_selected() == REGION_MODE:
             return self.pick_region(lambda frame, rect: self.start_record(rect))
         if self.mode.get_selected() == WINDOW_MODE:
-            frame = os.path.join(tempfile.gettempdir(), 'takescreen_frame.png')
-            self.open_and_grab(frame)  # one frame tells where the window sits inside the padded stream
-            return self.start_record(window_box(GdkPixbuf.Pixbuf.new_from_file(frame)))
+            self.open_and_grab(self.frame)  # one frame tells where the window sits inside the padded stream
+            return self.start_record(window_box(GdkPixbuf.Pixbuf.new_from_file(self.frame)))
         self.portal.open(MONITOR)
         self.start_record(None)
 
     def start_record(self, rect):
-        self.rec_path = temp_path('mp4')
+        self.rec_path = self.temp_path('mp4')
         self.rec = recorder(self.portal.fd, self.portal.node, self.rec_path, rect)
         bus = self.rec.get_bus()
         bus.add_signal_watch()
@@ -546,7 +562,7 @@ class App(Gtk.Application):
     def stop_scroll(self):
         s, self.scroll = self.scroll, None
         self.reset_buttons()
-        path = temp_path('png')
+        path = self.temp_path('png')
         try:
             misses = s.stop(path)
         finally:
@@ -580,7 +596,7 @@ class App(Gtk.Application):
         self.replay.save(self.write_replay)
 
     def write_replay(self, parts):
-        path = temp_path('mp4')
+        path = self.temp_path('mp4')
         try:
             wait_eos(replay.concat(parts, path), 30)  # remux only: well under a second
         except RuntimeError as e:
