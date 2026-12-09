@@ -1,6 +1,6 @@
 # takeScreen
 
-GNOME Wayland용 스크린샷 · 화면 녹화 도구입니다.
+GNOME(Wayland·X11)용 스크린샷 · 화면 녹화 도구입니다.
 화면 공유 포털(xdg-desktop-portal)과 PipeWire, GStreamer로 동작하고, 찍은 결과는 미리보기에서 확인한 뒤 저장합니다.
 
 ## 기능
@@ -12,7 +12,7 @@ GNOME Wayland용 스크린샷 · 화면 녹화 도구입니다.
   - [저장]을 눌러야 저장되고, [버리기]나 창 닫기는 버립니다.
   - 스크린샷은 [복사]로 클립보드에 넣을 수 있습니다.
 - **모자이크**: 스크린샷 미리보기에서 드래그한 부분을 모자이크합니다. [되돌리기]로 하나씩 취소할 수 있고, 저장·복사·AI 질문에는 모자이크된 이미지가 쓰입니다.
-- **AI에게 묻기**: 스크린샷을 로컬 [ollama](https://ollama.com) 비전 모델에 보내 질문합니다. 설명 / 번역 / 에러 원인 버튼이 있고, 화면은 내 컴퓨터 밖으로 나가지 않습니다.
+- **AI에게 묻기**: 스크린샷을 로컬 [ollama](https://ollama.com) 비전 모델에 보내 질문합니다. 설명 / 번역 / 에러 원인 버튼이 있고, 화면은 내 컴퓨터 밖으로 나가지 않습니다. 앞의 질문과 답을 기억해서 이어 물을 수 있고, 답이 길면 [■ 중지]로 멈출 수 있고, 쓸 모델은 창에서 고를 수 있습니다.
 - **스크롤 캡처**: 영역을 고른 뒤 그 안의 내용을 스크롤하면, 프레임을 이어 붙여 긴 PNG 한 장을 만듭니다.
 - **GIF로 저장**: 녹화를 GIF로 내보냅니다(10fps, 가로 최대 800px, 앞 30초까지).
 - **리플레이**: 켜 두면 화면을 계속 녹화하면서 최근 30~35초만 남깁니다. 방금 지나간 장면을 저장할 때 씁니다.
@@ -21,7 +21,7 @@ GNOME Wayland용 스크린샷 · 화면 녹화 도구입니다.
 
 ## 요구 사항
 
-- Linux, GNOME Wayland (Ubuntu 24.04에서 확인)
+- Linux, GNOME Wayland 또는 X11 (Ubuntu 24.04에서 확인). X11에서 한글을 입력하려면 아래 `ibus-gtk4`가 필요합니다.
 - Python 3, `python3-gi`, GTK 4, GStreamer와 PipeWire: Ubuntu에 기본으로 들어 있습니다.
 
 추가로 설치할 것:
@@ -31,6 +31,7 @@ sudo apt install gstreamer1.0-plugins-ugly   # 녹화(MP4, x264 인코더)
 sudo apt install gstreamer1.0-libav          # 녹화 미리보기·GIF 변환(H.264 디코더)
 sudo apt install python3-pil                 # GIF로 저장
 sudo apt install gir1.2-ayatanaappindicator3-0.1   # 상단바 아이콘
+sudo apt install ibus-gtk4                   # X11 세션에서 한글 입력(GTK 4는 XIM을 지원하지 않음)
 ```
 
 AI에게 묻기를 쓰려면 ollama가 실행 중이고 비전 모델이 받아져 있어야 합니다.
@@ -39,7 +40,8 @@ AI에게 묻기를 쓰려면 ollama가 실행 중이고 비전 모델이 받아�
 ollama pull gemma4:12b
 ```
 
-모델 이름과 주소는 `ai.py` 맨 위의 `URL`, `MODEL`에서 바꿀 수 있습니다.
+AI 창 오른쪽 위의 모델 목록에서 비전 모델을 바꿀 수 있습니다. 설치된 ollama 모델 중 이미지를 이해하는 대화 모델만 보이고, 고른 모델은 기억합니다. 기본값과 서버 주소는 `ai.py` 맨 위의 `DEFAULT_MODEL`, `BASE`에 있습니다.
+빠른 답을 위해 모델의 생각(thinking) 단계는 꺼 두고(따져 볼 질문은 [깊게 생각]을 켜세요), AI 창을 열 때 모델을 미리 메모리에 올립니다.
 
 ## 실행
 
@@ -78,7 +80,7 @@ python3 tray.py
 
 | 명령 | 동작 |
 |---|---|
-| `python3 tray.py shot 0` / `1` / `2` | 전체 화면 / 창 / 영역 스크린샷 |
+| `python3 tray.py shot 0` / `1` / `2` | 전체 화면 / 창 / 영역 스크린샷 (번호를 빼면 전체 화면) |
 | `python3 tray.py record 0` / `1` / `2` | 녹화 시작, 녹화 중이면 정지 |
 | `python3 tray.py stop` | 녹화 정지 |
 | `python3 tray.py scroll` | 스크롤 캡처 시작 / 정지 |
@@ -124,13 +126,14 @@ python3 test_takescreen.py && python3 test_ai.py && python3 test_scrollshot.py
 | `tray.py` | 상단바 아이콘과 명령줄 (GTK 3, 별도 프로세스) |
 | `mosaic.py` | 미리보기의 모자이크 편집 |
 | `ai.py` | ollama에 묻기 |
+| `config.py` | 설정 파일 읽기/쓰기 |
 | `scrollshot.py` | 스크롤 캡처: 프레임 수집과 이어 붙이기 |
 | `gifsave.py` | MP4를 GIF로 변환 |
 | `replay.py` | 리플레이 버퍼 |
 
 ## 알아둘 점
 
-- 설정은 `~/.config/takeScreen/`에 저장됩니다. `folder`는 저장 위치, `token`은 기억한 화면입니다. 화면 공유 창을 다시 띄우려면 `token`을 지우세요.
+- 설정은 `~/.config/takeScreen/`에 저장됩니다. `folder`는 저장 위치, `token`은 기억한 화면, `model`은 고른 AI 모델입니다. 화면 공유 창을 다시 띄우려면 `token`을 지우세요.
 - GTK 렌더러는 기본으로 `gl`을 씁니다. 일부 NVIDIA 환경에서 기본 렌더러(ngl)가 큰 이미지를 검게 그리기 때문입니다. 바꾸려면 `GSK_RENDERER=ngl python3 takescreen.py`처럼 실행하세요.
 - 녹화 중에 창 크기가 바뀌면 녹화가 멈춥니다. 그때까지 녹화된 부분은 미리보기로 뜹니다.
 - 스크린샷을 [복사]한 경우, 붙여넣기는 takeScreen이 켜져 있는 동안만 됩니다(Wayland 클립보드 동작 방식).
